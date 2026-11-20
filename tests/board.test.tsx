@@ -20,10 +20,12 @@ const PANE = {
 
 const OPEN = [
   issue(1, { title: 'Write the spec', labelNames: ['ready-for-human'], priority: 'High' }),
-  issue(2, { title: 'Fix the login', labelNames: ['ready-for-human', 'bug'] }),
+  issue(2, { title: 'Fix the login', labelNames: ['ready-for-human', 'bug'], parent: { number: 5 } }),
   issue(3, { title: 'Triage me', labelNames: ['needs-triage'] }),
   issue(4, { title: 'Under review' }),
   issue(5, { title: 'The PRD', labelNames: ['prd'] }),
+  issue(7, { title: 'Old ideas', labelNames: ['ideas'] }),
+  issue(8, { title: 'Empty ideas', labelNames: ['ideas'] }),
 ]
 
 const DETAIL = {
@@ -67,6 +69,8 @@ type HostOptions = {
   files?: Map<string, string>
   /** The worktree the session runs in; the main one, `/repo`, when left out. */
   worktree?: string
+  /** The open issues at each read; `OPEN` when left out. */
+  open?: () => ReturnType<typeof issue>[]
 }
 
 /**
@@ -126,10 +130,10 @@ function fakeHost(on: On, options: HostOptions = {}) {
         return answer(JSON.stringify({ data: { repository: { pullRequests: page([pr(9, 'issue-4', '', 'SUCCESS')]) } } }))
       }
       if (query.includes('search(')) {
-        return answer(JSON.stringify({ data: { search: page([issue(6, { title: 'Shipped' })]) } }))
+        return answer(JSON.stringify({ data: { search: page([issue(6, { title: 'Shipped', parent: { number: 7 } })]) } }))
       }
       fetches.count += 1
-      return answer(JSON.stringify({ data: { repository: { issues: page(OPEN) } } }))
+      return answer(JSON.stringify({ data: { repository: { issues: page(options.open?.() ?? OPEN) } } }))
     }
     return answer('')
   })
@@ -224,6 +228,13 @@ test('the board shows the issues in their columns and answers its keys', async (
     expect(await text(/The PRD/)).toBeUndefined()
     expect(await text(/Shipped/)).toBeUndefined()
 
+    // The picker lists only the containers with cards in the columns shown: #7's one card is Done.
+    await ui.key({ key: 'f', in: 'board' })
+    expect(await text(/#5 The PRD \(1\)/)).toBeDefined()
+    expect(await text(/Old ideas/)).toBeUndefined()
+    expect(await text(/Empty ideas/)).toBeUndefined()
+    await ui.key({ key: 'f', in: 'board' })
+
     await ui.key({ key: 'd', in: 'board' })
     expect(await text(/Shipped/)).toBeDefined()
 
@@ -232,14 +243,68 @@ test('the board shows the issues in their columns and answers its keys', async (
     await ui.key({ key: 'o', in: 'board' })
     expect(opened.at(-1)).toEqual(['gh', 'issue', 'view', '1', '--web', '-R', 'o/r'])
 
+    // With Done shown, #7 joins the picker; an empty container never does.
     await ui.key({ key: 'f', in: 'board' })
+    expect(await text(/#7 Old ideas \(1\)/)).toBeDefined()
+    expect(await text(/Empty ideas/)).toBeUndefined()
     await ui.key({ key: 'down', in: 'board' })
     await ui.key({ key: 'return', in: 'board' })
     expect(await text(/filter #5/)).toBeDefined()
+    expect(await text(/Fix the login/)).toBeDefined()
     expect(await text(/Write the spec/)).toBeUndefined()
 
     await ui.unmount()
   }
+})
+
+test('hiding Done drops a filter whose container has cards only there', async ($, on) => {
+  await openBoard($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const text = async (pattern: RegExp) => (await ui.find({ type: 'Text', text: pattern, in: 'board' }))?.text
+
+  // With Done shown the picker lists #5 and #7; #7's one card, Shipped, is Done.
+  await ui.key({ key: 'd', in: 'board' })
+  await ui.key({ key: 'f', in: 'board' })
+  await ui.key({ key: 'down', in: 'board' })
+  await ui.key({ key: 'down', in: 'board' })
+  await ui.key({ key: 'return', in: 'board' })
+  expect(await text(/filter #7/)).toBeDefined()
+  expect(await text(/Shipped/)).toBeDefined()
+  expect(await text(/Write the spec/)).toBeUndefined()
+
+  await ui.key({ key: 'd', in: 'board' })
+  expect(await text(/filter #7/)).toBeUndefined()
+  expect(await text(/Write the spec/)).toBeDefined()
+
+  // Showing Done again does not bring the filter back.
+  await ui.key({ key: 'd', in: 'board' })
+  expect(await text(/Shipped/)).toBeDefined()
+  expect(await text(/filter #7/)).toBeUndefined()
+  expect(await text(/Write the spec/)).toBeDefined()
+  await ui.unmount()
+})
+
+test('the picker keeps its highlight on the container when a refresh moves the rows', async ($, on) => {
+  let open = OPEN
+  const { clock } = await openBoard($, on, { open: () => open })
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const text = async (pattern: RegExp) => (await ui.find({ type: 'Text', text: pattern, in: 'board' }))?.text
+
+  await ui.key({ key: 'd', in: 'board' })
+  await ui.key({ key: 'f', in: 'board' })
+  await ui.key({ key: 'down', in: 'board' })
+  await ui.key({ key: 'down', in: 'board' })
+  // #4 becomes a container with a card: its row comes in above #7's, which moves down one.
+  open = OPEN.map(one =>
+    one.number === 4 ? issue(4, { title: 'New ideas', labelNames: ['ideas'] }) : one.number === 3 ? { ...one, parent: { number: 4 } } : one,
+  )
+  await clock.advance(60_000)
+  await clock.settle()
+  expect(await text(/#4 New ideas \(1\)/)).toBeDefined()
+
+  await ui.key({ key: 'return', in: 'board' })
+  expect(await text(/filter #7/)).toBeDefined()
+  await ui.unmount()
 })
 
 test('Enter opens the detail view in the board; Backspace goes back to the columns', async ($, on) => {

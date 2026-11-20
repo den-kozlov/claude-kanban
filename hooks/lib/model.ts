@@ -368,10 +368,24 @@ export type ViewOptions = { showDone: boolean; filter: number | null }
 
 export type ViewColumn = { id: ColumnId; title: string; cards: Card[] }
 
+/** Whether the board shows the column: Done only when asked. */
+const isColumnShown = (column: ColumnId, showDone: boolean) => column !== 'done' || showDone
+
+export type FilterChoice = { container: Container; count: number }
+
+/** The containers the filter offers: each with cards in a column the board shows, and how many. */
+export function filterChoices(board: Board, showDone: boolean): FilterChoice[] {
+  const shown = board.cards.filter(card => isColumnShown(card.column, showDone))
+  return board.containers.flatMap(container => {
+    const count = shown.filter(card => card.parent === container.number).length
+    return count === 0 ? [] : [{ container, count }]
+  })
+}
+
 /** The columns the board shows, left to right, each in card order. */
 export function viewColumns(board: Board, options: ViewOptions): ViewColumn[] {
   const cards = board.cards.filter(card => options.filter === null || card.parent === options.filter)
-  return COLUMNS.filter(column => column.id !== 'done' || options.showDone).map(column => ({
+  return COLUMNS.filter(column => isColumnShown(column.id, options.showDone)).map(column => ({
     ...column,
     cards: cards.filter(card => card.column === column.id).sort(compareCards),
   }))

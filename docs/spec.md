@@ -50,7 +50,11 @@ does not count these issues.
 
 **Containers.** Issues labelled `prd`, `ideas` or `wayfinder:map` are not tasks and never stand in
 a column. They feed a filter (`f`): choosing one shows only its sub-issues (GitHub `parent`).
-No filter shows every task.
+No filter shows every task. The filter offers only the containers with cards in the columns shown,
+each with how many: a card in Done counts while Done shows. The board drops a filter whose
+container has no such cards left and shows every task. The drop holds from the next key or click
+on: the drawing thread writes its state only from input, so cards that come back before then bring
+the filter back with them.
 
 **Layout.** Columns stand side by side. An empty column shrinks to its header. When the pane is
 narrower than the minimum for the visible columns, the board stacks the columns as sections, one

@@ -44,7 +44,7 @@ session.
 | `p` / `P` | next Priority (none → Urgent → High → Medium → Low → none) / clear it |
 | `r` | refresh now |
 | `d` | show / hide Done |
-| `f` | filter by a container (`prd`, `ideas`, `wayfinder:map`) |
+| `f` | filter by a container (`prd`, `ideas`, `wayfinder:map`) with cards in the columns shown |
 
 The detail view shows the labels, Priority, assignees, parent and blockers, the description and
 the last three comments. `↑`/`↓` go from link to link (the parent, then the blockers) and

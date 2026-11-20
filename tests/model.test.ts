@@ -4,6 +4,7 @@ import { configOf } from '../hooks/lib/config'
 import {
   buildBoard,
   DEFAULT_CONFIG,
+  filterChoices,
   nextPriority,
   priorityFieldOf,
   prsByIssue,
@@ -113,6 +114,28 @@ describe('containers', () => {
     expect(board.cards.map(card => card.number)).toEqual([2, 3])
     const filtered = viewColumns(board, { showDone: false, filter: 1 })
     expect(filtered.flatMap(column => column.cards.map(card => card.number))).toEqual([2])
+  })
+
+  test('the filter offers the containers with cards in the columns shown', async () => {
+    const board = buildBoard(
+      snapshot({
+        open: [
+          issue(1, { labelNames: ['prd'] }),
+          issue(2, { labelNames: ['ideas'] }),
+          issue(3, { labelNames: ['ideas'] }),
+          issue(4, { parent: { number: 1 } }),
+        ],
+        done: [issue(5, { parent: { number: 1 } }), issue(6, { parent: { number: 2 } })],
+      }),
+      [],
+      DEFAULT_CONFIG,
+      0,
+    )
+    const offered = (showDone: boolean) =>
+      filterChoices(board, showDone).map(one => [one.container.number, one.count])
+
+    expect(offered(false)).toEqual([[1, 1]])
+    expect(offered(true)).toEqual([[1, 2], [2, 1]])
   })
 })
 

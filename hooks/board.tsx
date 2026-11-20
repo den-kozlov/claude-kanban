@@ -26,7 +26,7 @@ import {
   type Segment,
   type Tone,
 } from './lib/layout'
-import { viewColumns } from './lib/model'
+import { filterChoices, viewColumns } from './lib/model'
 import { cellWidth, truncate } from './lib/text'
 
 type BoardState = {
@@ -35,6 +35,8 @@ type BoardState = {
   filter: number | null
   /** The highlighted row of the open filter picker; null while it is closed. */
   picker: number | null
+  /** The container that row is for (null: every task): the highlight stays on it when a refresh moves the rows. */
+  pickerFor: number | null
   scroll: Record<string, number>
   /** The `seq` of the last `pick` from the hooks module the board has taken. */
   pickSeen: number | null
@@ -50,6 +52,7 @@ const INITIAL: BoardState = {
   showDone: false,
   filter: null,
   picker: null,
+  pickerFor: null,
   scroll: {},
   pickSeen: null,
   detailFor: null,
@@ -80,7 +83,9 @@ function sizeOf(props: BoardProps, surface: ClientSurface<BoardState>) {
 
 function compute(props: BoardProps, state: BoardState, size: { columns: number; rows: number }) {
   if (props.board === null) return null
-  const filter = props.board.containers.some(one => one.number === state.filter) ? state.filter : null
+  // A filter holds while its container has cards in view; the picker offers the same containers.
+  const isOffered = filterChoices(props.board, state.showDone).some(one => one.container.number === state.filter)
+  const filter = isOffered ? state.filter : null
   const view = viewColumns(props.board, { showDone: state.showDone, filter })
   const order = view.map(column => column.cards.map(card => card.number))
   // A pick not yet taken wins over the selection, when the card is in view.
@@ -105,23 +110,35 @@ function detailOf(props: BoardProps, state: BoardState, size: { columns: number;
   return { number: detail.number, priority, lines, rows, links, link, scroll }
 }
 
-/** The picker's rows: every task, then each container. */
-function pickerRows(props: BoardProps): { filter: number | null; label: string }[] {
-  const cards = props.board?.cards ?? []
+type PickerRow = { filter: number | null; label: string }
+
+/** The picker's rows: every task, then each container with cards in the columns shown. */
+function pickerRows(props: BoardProps, state: BoardState): PickerRow[] {
+  const choices = props.board === null ? [] : filterChoices(props.board, state.showDone)
   return [
     { filter: null, label: 'All tasks' },
-    ...(props.board?.containers ?? []).map(one => ({
-      filter: one.number,
-      label: `#${one.number} ${one.title} (${cards.filter(card => card.parent === one.number).length})`,
+    ...choices.map(({ container, count }) => ({
+      filter: container.number,
+      label: `#${container.number} ${container.title} (${count})`,
     })),
   ]
 }
 
+/** The highlighted picker row: the container's while it is listed, else the row at its place, kept on the list. */
+function pickedRow(state: BoardState, rows: PickerRow[]): number {
+  // Absent in the state of a surface module older than this one.
+  const kept = state.pickerFor === undefined ? -1 : rows.findIndex(row => row.filter === state.pickerFor)
+  return kept >= 0 ? kept : Math.max(0, Math.min(state.picker ?? 0, rows.length - 1))
+}
+
+/** The state that highlights the picker's row `at`. */
+const highlight = (rows: PickerRow[], at: number) => ({ picker: at, pickerFor: rows[at]?.filter ?? null })
+
 /** The picker rows in view: as many as fit under its title, the highlighted one among them. */
 function pickerWindow(props: BoardProps, state: BoardState, rows: number) {
-  const all = pickerRows(props)
+  const all = pickerRows(props, state)
   const room = Math.max(1, rows - TOP_ROWS - 1)
-  const highlighted = state.picker ?? 0
+  const highlighted = pickedRow(state, all)
   const first = Math.max(0, Math.min(highlighted - room + 1, all.length - room))
   return { all, first, highlighted, shown: all.slice(first, first + room) }
 }
@@ -137,10 +154,12 @@ const Board: ClientModule<BoardProps, BoardState> = (props, surface) => {
   const size = sizeOf(props, surface)
   const computed = compute(props, stored, size)
   const post = (message: BoardMessage) => surface.post(message)
-  // What every input starts from: the selection on screen, the pick taken.
+  // What every input starts from: the selection on screen, the pick taken, the filter in force
+  // (one whose container has no cards left in view goes at the next input: a render never writes state).
   const state: BoardState = {
     ...stored,
     selected: computed?.selected ?? stored.selected,
+    filter: computed === null ? stored.filter : computed.filter,
     pickSeen: props.pick?.seq ?? null,
   }
 
@@ -241,12 +260,13 @@ const Board: ClientModule<BoardProps, BoardState> = (props, surface) => {
       return
     }
     if (state.picker !== null) {
-      const rows = pickerRows(props)
-      if (event.key === 'up') surface.setState({ ...state, picker: Math.max(0, state.picker - 1) })
-      if (event.key === 'down') surface.setState({ ...state, picker: Math.min(rows.length - 1, state.picker + 1) })
+      const rows = pickerRows(props, state)
+      const at = pickedRow(state, rows)
+      if (event.key === 'up') surface.setState({ ...state, ...highlight(rows, Math.max(0, at - 1)) })
+      if (event.key === 'down') surface.setState({ ...state, ...highlight(rows, Math.min(rows.length - 1, at + 1)) })
       if (event.key === 'f' || event.key === 'escape') surface.setState({ ...state, picker: null })
       if (event.key === 'return') {
-        const filter = rows[state.picker]?.filter ?? null
+        const filter = rows[at]?.filter ?? null
         surface.setState({ ...state, picker: null, filter, scroll: {} })
       }
       return
@@ -295,8 +315,8 @@ const Board: ClientModule<BoardProps, BoardState> = (props, surface) => {
         surface.setState({ ...state, showDone: !state.showDone, scroll: {} })
         return
       case 'f': {
-        const at = pickerRows(props).findIndex(row => row.filter === computed.filter)
-        surface.setState({ ...state, picker: Math.max(0, at) })
+        const rows = pickerRows(props, state)
+        surface.setState({ ...state, ...highlight(rows, Math.max(0, rows.findIndex(row => row.filter === state.filter))) })
         return
       }
     }
